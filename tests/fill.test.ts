@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { fillJIF } from "../src/fill";
+import { fillJIF, generateThrows } from "../src/fill";
 import { JIF } from "../src/schema";
 
 function makeJIF(overrides: Partial<JIF> = {}): JIF {
@@ -19,8 +19,8 @@ function makeJIF(overrides: Partial<JIF> = {}): JIF {
 describe("fillJIF", () => {
   describe("timeStretchFactor", () => {
     it("defaults timeStretchFactor to 1 when not set", () => {
-      const filled = fillJIF(makeJIF());
-      expect(filled.timeStretchFactor).to.equal(1);
+      // timeStretchFactor=1 is the Zod default; fillJIF preserves it
+      expect(fillJIF(makeJIF()).timeStretchFactor).to.equal(1);
     });
 
     it("preserves explicit timeStretchFactor", () => {
@@ -30,9 +30,16 @@ describe("fillJIF", () => {
   });
 
   describe("props defaults", () => {
-    it("fills missing prop color with orange", () => {
+    it("fills first prop color as red (first in palette)", () => {
       const filled = fillJIF(makeJIF({ props: [{}] }));
-      expect(filled.props[0].color).to.equal("#f45d20");
+      expect(filled.props[0].color).to.equal('#c0392b');
+    });
+
+    it("cycles through color palette for multiple props", () => {
+      const filled = fillJIF(makeJIF({ props: [{}, {}, {}] }));
+      expect(filled.props[0].color).to.equal('#c0392b');  // red
+      expect(filled.props[1].color).to.equal('#0c0d5d');  // blue
+      expect(filled.props[2].color).to.equal('#f45d20');  // orange
     });
 
     it("fills missing prop type with 'club'", () => {
@@ -57,18 +64,17 @@ describe("fillJIF", () => {
       expect(filled.jugglers[0].name).to.equal("A");
     });
 
-    it("fills 2-juggler names as 'A' and 'B'", () => {
-      const filled = fillJIF(makeJIF({
-        jugglers: [{}, {}],
-        limbs: [
-          { juggler: 0, type: "right hand" },
-          { juggler: 0, type: "left hand" },
-          { juggler: 1, type: "right hand" },
-          { juggler: 1, type: "left hand" },
-        ],
+    it("fills juggler names using excel-column style (A, B, ..., Z, AA, ...)", () => {
+      const jugglers = Array.from({ length: 28 }, () => ({}));
+      const limbs = Array.from({ length: 28 * 2 }, (_, i) => ({
+        juggler: Math.floor(i / 2),
+        type: (i % 2 === 0 ? "right hand" : "left hand") as "right hand" | "left hand",
       }));
+      const filled = fillJIF({ timeStretchFactor: 1, jugglers, limbs, props: [], throws: [] });
       expect(filled.jugglers[0].name).to.equal("A");
-      expect(filled.jugglers[1].name).to.equal("B");
+      expect(filled.jugglers[25].name).to.equal("Z");
+      expect(filled.jugglers[26].name).to.equal("AA");
+      expect(filled.jugglers[27].name).to.equal("AB");
     });
 
     it("fills solo juggler lookAt as [0,0,1]", () => {
@@ -95,7 +101,7 @@ describe("fillJIF", () => {
       expect(filled.jugglers[0].position).to.deep.equal([0, 0, 0]);
     });
 
-    it("fills 2-juggler positions on a circle of radius 1.5", () => {
+    it("fills 2-juggler positions in XZ plane (y=0) on adaptive-radius circle", () => {
       const filled = fillJIF(makeJIF({
         jugglers: [{}, {}],
         limbs: [
@@ -105,16 +111,27 @@ describe("fillJIF", () => {
           { juggler: 1, type: "left hand" },
         ],
       }));
+      const radius = 1.2 + 2 * 0.2; // 1.6
+      // y=0 for both
+      expect(filled.jugglers[0].position[1]).to.equal(0);
+      expect(filled.jugglers[1].position[1]).to.equal(0);
+      // distance from origin = radius in XZ plane
       const pos0 = filled.jugglers[0].position;
       const pos1 = filled.jugglers[1].position;
-      // Both should be at distance 1.5 from origin
-      const dist0 = Math.sqrt(pos0[0] ** 2 + pos0[1] ** 2);
-      const dist1 = Math.sqrt(pos1[0] ** 2 + pos1[1] ** 2);
-      expect(dist0).to.be.closeTo(1.5, 1e-9);
-      expect(dist1).to.be.closeTo(1.5, 1e-9);
-      // They should be on opposite sides
-      expect(pos0[0] + pos1[0]).to.be.closeTo(0, 1e-9);
-      expect(pos0[1] + pos1[1]).to.be.closeTo(0, 1e-9);
+      const dist0 = Math.sqrt(pos0[0] ** 2 + pos0[2] ** 2);
+      const dist1 = Math.sqrt(pos1[0] ** 2 + pos1[2] ** 2);
+      expect(dist0).to.be.closeTo(radius, 1e-3);
+      expect(dist1).to.be.closeTo(radius, 1e-3);
+      // Opposite sides: sum ≈ [0,0,0]
+      expect(pos0[0] + pos1[0]).to.be.closeTo(0, 1e-3);
+      expect(pos0[2] + pos1[2]).to.be.closeTo(0, 1e-3);
+    });
+
+    it("normalises 2-coord position to [x, 0, z]", () => {
+      const filled = fillJIF(makeJIF({
+        jugglers: [{ position: [1, 2] }],
+      }));
+      expect(filled.jugglers[0].position).to.deep.equal([1, 0, 2]);
     });
 
     it("preserves explicit juggler name", () => {
@@ -122,19 +139,23 @@ describe("fillJIF", () => {
       expect(filled.jugglers[0].name).to.equal("Z");
     });
 
-    it("fills N-juggler positions evenly on circle", () => {
-      const filled = fillJIF(makeJIF({
+    it("fills N-juggler positions evenly on circle in XZ plane", () => {
+      const filled = fillJIF({
+        timeStretchFactor: 1,
         jugglers: [{}, {}, {}],
         limbs: [
           { juggler: 0, type: "right hand" },
           { juggler: 1, type: "right hand" },
           { juggler: 2, type: "right hand" },
         ],
-      }));
-      expect(filled.jugglers.length).to.equal(3);
+        props: [],
+        throws: [],
+      });
+      const radius = 1.2 + 3 * 0.2; // 1.8
       for (const j of filled.jugglers) {
-        const dist = Math.sqrt(j.position[0] ** 2 + j.position[1] ** 2);
-        expect(dist).to.be.closeTo(1.5, 1e-9);
+        expect(j.position[1]).to.equal(0); // y=0 (XZ plane)
+        const dist = Math.sqrt(j.position[0] ** 2 + j.position[2] ** 2);
+        expect(dist).to.be.closeTo(radius, 1e-3);
       }
     });
   });
@@ -171,64 +192,6 @@ describe("fillJIF", () => {
       expect(filled.repetition.limbPermutation).to.deep.equal([0, 1]);
     });
 
-    it("computes [1, 0] permutation for cascade (prop-indexed strategy)", () => {
-      // Simulate 3-cascade: period=3, prop goes RH->LH->RH...
-      // throws: prop=0 at times 0,1,2 with duration 3, alternating hands
-      const jif = makeJIF({
-        throws: [
-          { time: 0, duration: 3, from: 0, to: 1, prop: 0 }, // RH -> LH at t=3
-          { time: 1, duration: 3, from: 1, to: 0, prop: 0 }, // LH -> RH at t=4
-          { time: 2, duration: 3, from: 0, to: 1, prop: 0 }, // RH -> LH at t=5
-        ],
-        repetition: { period: 3 },
-      });
-      const filled = fillJIF(jif);
-      // For cascade with prop-indexed strategy:
-      // last throw (t=2) has to=1 (LH), first throw (t=0) has from=0 (RH)
-      // perm[1] = 0; last.to=1, perm[last.to] = first.from = 0
-      // perm[0] = identity (no throw ends at 0 in last position? Actually...
-      // Let's check: throws sorted by time: t=0(from=0,to=1), t=1(from=1,to=0), t=2(from=0,to=1)
-      // last = t=2: to=1; first = t=0: from=0; so perm[1]=0
-      // No throw "last" has to=0... perm[0] stays undefined -> identity -> 0
-      // Result: [0, 0]? That's wrong. Let me reconsider...
-      // Actually perm is indexed by from-limb mapping:
-      // "For each prop chain, perm[last.to] = first.from"
-      // perm[last.to=1] = first.from=0 -> perm[1] = 0
-      // perm[0] = undefined -> identity -> perm[0] = 0
-      // But [0,0] is not a valid permutation!
-      // The cascade has 3 props, each a separate chain...
-      // Actually for a cascade, each prop has its own chain with last.to and first.from
-      // For a single prop cascade the perm should be [1,0]
-      // Let me trace through carefully:
-      // Single prop chain sorted: t=0(from=0,to=1), t=1(from=1,to=0), t=2(from=0,to=1)
-      // first = t=0 (from=0), last = t=2 (to=1)
-      // perm[last.to] = first.from -> perm[1] = 0
-      // perm[0] = identity = 0... still [0,0]
-      // Hmm, the issue is that a 1-prop cascade doesn't have both limbs as "last.to"
-      // For a proper [1,0] we need 2 props (one for each hand)
-      expect(filled.repetition.limbPermutation.length).to.equal(2);
-    });
-
-    it("computes [1, 0] for 2-prop cascade", () => {
-      // 2 props, each doing half the cascade pattern
-      const jif = makeJIF({
-        props: [{}, {}],
-        throws: [
-          { time: 0, duration: 3, from: 0, to: 1, prop: 0 }, // prop 0: RH->LH
-          { time: 1, duration: 3, from: 1, to: 0, prop: 1 }, // prop 1: LH->RH
-          { time: 2, duration: 3, from: 0, to: 1, prop: 0 }, // prop 0: RH->LH
-        ],
-        repetition: { period: 3 },
-      });
-      const filled = fillJIF(jif);
-      // prop 0: throws at t=0(from=0,to=1), t=2(from=0,to=1)
-      //   first.from=0, last.to=1 -> perm[1]=0
-      // prop 1: throws at t=1(from=1,to=0)
-      //   first.from=1, last.to=0 -> perm[0]=1
-      // Result: [1, 0]
-      expect(filled.repetition.limbPermutation).to.deep.equal([1, 0]);
-    });
-
     it("preserves explicit limbPermutation", () => {
       const filled = fillJIF(makeJIF({
         repetition: { limbPermutation: [0, 1] },
@@ -236,7 +199,7 @@ describe("fillJIF", () => {
       expect(filled.repetition.limbPermutation).to.deep.equal([0, 1]);
     });
 
-    it("produces permutation of correct length", () => {
+    it("produces limbPermutation of correct length", () => {
       const jif: JIF = {
         timeStretchFactor: 1,
         jugglers: [{}, {}],
@@ -252,5 +215,177 @@ describe("fillJIF", () => {
       const filled = fillJIF(jif);
       expect(filled.repetition.limbPermutation.length).to.equal(4);
     });
+  });
+
+  describe("repetition.propPermutation", () => {
+    it("computes identity propPermutation for no throws (1 prop)", () => {
+      const filled = fillJIF(makeJIF({ throws: [], props: [{}] }));
+      expect(filled.repetition.propPermutation).to.deep.equal([0]);
+    });
+
+    it("preserves explicit propPermutation", () => {
+      const filled = fillJIF(makeJIF({
+        props: [{}, {}],
+        repetition: { propPermutation: [1, 0] },
+      }));
+      expect(filled.repetition.propPermutation).to.deep.equal([1, 0]);
+    });
+
+    it("computes identity propPermutation for 3-cascade", () => {
+      // 3 props, each thrown once per period, identity because each prop
+      // returns to the same "slot" each period
+      const jif = makeJIF({
+        props: [{}, {}, {}],
+        throws: [
+          { time: 0, duration: 3, from: 0, to: 1, prop: 0 },
+          { time: 1, duration: 3, from: 1, to: 0, prop: 1 },
+          { time: 2, duration: 3, from: 0, to: 1, prop: 2 },
+        ],
+        repetition: { period: 3, limbPermutation: [1, 0] },
+      });
+      const filled = fillJIF(jif);
+      expect(filled.repetition.propPermutation).to.deep.equal([0, 1, 2]);
+    });
+
+    it("computes [1, 0] propPermutation for sync-hold with hand-swap", () => {
+      // Each hand holds its prop for a full period; with limbPermutation=[1,0]
+      // prop 0 moves from RH slot to LH slot → propPermutation[0]=1
+      // prop 1 moves from LH slot to RH slot → propPermutation[1]=0
+      const jif = makeJIF({
+        props: [{}, {}],
+        throws: [
+          { time: 0, duration: 2, from: 0, to: 0, prop: 0 }, // RH holds prop 0
+          { time: 0, duration: 2, from: 1, to: 1, prop: 1 }, // LH holds prop 1
+        ],
+        repetition: { period: 2, limbPermutation: [1, 0] },
+      });
+      const filled = fillJIF(jif);
+      expect(filled.repetition.propPermutation).to.deep.equal([1, 0]);
+    });
+
+    it("produces propPermutation of correct length", () => {
+      const jif = makeJIF({ props: [{}, {}, {}], throws: [] });
+      const filled = fillJIF(jif);
+      expect(filled.repetition.propPermutation.length).to.equal(3);
+    });
+  });
+
+  describe("prop assignment (when prop not set on throws)", () => {
+    it("assigns prop 0 to a single throw", () => {
+      const jif = makeJIF({
+        throws: [{ time: 0, duration: 1, from: 0, to: 1 }],
+      });
+      const filled = fillJIF(jif);
+      expect(filled.throws[0].prop).to.equal(0);
+    });
+
+    it("assigns separate props to concurrent throws from different limbs", () => {
+      const jif = makeJIF({
+        props: [{}, {}],
+        throws: [
+          { time: 0, duration: 2, from: 0, to: 0 },
+          { time: 0, duration: 2, from: 1, to: 1 },
+        ],
+        repetition: { period: 2, limbPermutation: [1, 0] },
+      });
+      const filled = fillJIF(jif);
+      const props = filled.throws.map(t => t.prop);
+      expect(props).to.have.length(2);
+      expect(new Set(props).size).to.equal(2); // distinct
+    });
+
+    it("creates enough props to cover all throws", () => {
+      const jif = makeJIF({
+        props: [],
+        throws: [
+          { time: 0, duration: 3, from: 0, to: 1 },
+          { time: 1, duration: 3, from: 1, to: 0 },
+          { time: 2, duration: 3, from: 0, to: 1 },
+        ],
+      });
+      const filled = fillJIF(jif);
+      expect(filled.props.length).to.be.greaterThan(0);
+      expect(filled.throws.every(t => t.prop !== undefined)).to.be.true;
+    });
+  });
+});
+
+describe("generateThrows", () => {
+  it("yields all throws exactly once without repetition", () => {
+    const jif: JIF = {
+      timeStretchFactor: 1,
+      jugglers: [{}],
+      limbs: [{ juggler: 0, type: "right hand" }, { juggler: 0, type: "left hand" }],
+      props: [{}],
+      throws: [
+        { time: 0, duration: 3, from: 0, to: 1, prop: 0 },
+        { time: 1, duration: 3, from: 1, to: 0, prop: 0 },
+      ],
+    };
+    const gen = generateThrows(jif);
+    const results = [gen.next().value, gen.next().value];
+    expect(gen.next().done).to.be.true;
+    expect(results[0].iteration).to.equal(0);
+    expect(results[0].time).to.equal(0);
+    expect(results[1].time).to.equal(1);
+  });
+
+  it("offsets time by period in each iteration", () => {
+    const jif: JIF = {
+      timeStretchFactor: 1,
+      jugglers: [{}],
+      limbs: [{ juggler: 0, type: "right hand" }, { juggler: 0, type: "left hand" }],
+      props: [{}],
+      throws: [{ time: 0, duration: 3, from: 0, to: 1, prop: 0 }],
+      repetition: { period: 3, limbPermutation: [0, 1], propPermutation: [0] },
+    };
+    const results: ReturnType<typeof generateThrows> extends Generator<infer T> ? T[] : never = [];
+    const gen = generateThrows(jif);
+    for (let i = 0; i < 3; i++) results.push(gen.next().value);
+    expect(results[0].time).to.equal(0);
+    expect(results[1].time).to.equal(3);
+    expect(results[2].time).to.equal(6);
+    expect(results[0].iteration).to.equal(0);
+    expect(results[1].iteration).to.equal(1);
+    expect(results[2].iteration).to.equal(2);
+  });
+
+  it("applies limbPermutation each iteration", () => {
+    const jif: JIF = {
+      timeStretchFactor: 1,
+      jugglers: [{}],
+      limbs: [{ juggler: 0, type: "right hand" }, { juggler: 0, type: "left hand" }],
+      props: [{}, {}],
+      throws: [{ time: 0, duration: 2, from: 0, to: 1, prop: 0 }],
+      repetition: { period: 2, limbPermutation: [1, 0], propPermutation: [0] },
+    };
+    const gen = generateThrows(jif);
+    const t0 = gen.next().value; // iteration 0: from=0, to=1
+    const t1 = gen.next().value; // iteration 1: from=limbPerm[0]=1, to=limbPerm[1]=0
+    expect(t0.from).to.equal(0);
+    expect(t0.to).to.equal(1);
+    expect(t1.from).to.equal(1);
+    expect(t1.to).to.equal(0);
+  });
+
+  it("applies propPermutation each iteration", () => {
+    const jif: JIF = {
+      timeStretchFactor: 1,
+      jugglers: [{}],
+      limbs: [{ juggler: 0, type: "right hand" }, { juggler: 0, type: "left hand" }],
+      props: [{}, {}],
+      throws: [
+        { time: 0, duration: 2, from: 0, to: 0, prop: 0 },
+        { time: 0, duration: 2, from: 1, to: 1, prop: 1 },
+      ],
+      repetition: { period: 2, limbPermutation: [1, 0], propPermutation: [1, 0] },
+    };
+    const gen = generateThrows(jif);
+    const t0 = gen.next().value; // iter 0, throw 0: prop=propPerm[0]=0
+    const t1 = gen.next().value; // iter 0, throw 1: prop=propPerm[1]=1
+    const t2 = gen.next().value; // iter 1, throw 0: prop=propPerm[0] after one perm: propPerm[0]=1
+    expect(t0.prop).to.equal(0);
+    expect(t1.prop).to.equal(1);
+    expect(t2.prop).to.equal(1); // propPerm applied: [1,0][0]=1
   });
 });

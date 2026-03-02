@@ -1,7 +1,8 @@
 export * from "./schema";
 export { validateJIF } from "./validate";
 export type { ValidationResult, ValidationError } from "./validate";
-export { fillJIF } from "./fill";
+export { fillJIF, generateThrows } from "./fill";
+export type { GeneratedThrow } from "./fill";
 
 import { JIFSchema, JIF } from "./schema";
 

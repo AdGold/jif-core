@@ -158,7 +158,7 @@ describe("validateJIF", () => {
   });
 
   it("validates a valid cascade-like throw sequence", () => {
-    // No prop indices set — per-prop checks are skipped; tests structural validity only
+    // 3 props, one each — non-overlapping, no continuity check needed (not adjacent)
     const jif = makeJIF({
       props: [{}, {}, {}],
       throws: [
@@ -166,7 +166,45 @@ describe("validateJIF", () => {
         { time: 1, duration: 3, from: 1, to: 0, prop: 1 },
         { time: 2, duration: 3, from: 0, to: 1, prop: 2 },
       ],
-      repetition: { period: 3, limbPermutation: [1, 0] },
+      repetition: { period: 3, limbPermutation: [1, 0], propPermutation: [0, 1, 2] },
+    });
+    const result = validateJIF(jif);
+    expect(result.valid).to.be.true;
+  });
+
+  it("detects propPermutation wrong length", () => {
+    const jif = makeJIF({
+      props: [{}, {}],
+      repetition: { propPermutation: [0] }, // should be length 2
+    });
+    const result = validateJIF(jif);
+    expect(result.valid).to.be.false;
+    expect(result.errors.some(e => e.path.includes("propPermutation"))).to.be.true;
+  });
+
+  it("detects propPermutation duplicate values", () => {
+    const jif = makeJIF({
+      props: [{}, {}],
+      repetition: { propPermutation: [0, 0] },
+    });
+    const result = validateJIF(jif);
+    expect(result.valid).to.be.false;
+    expect(result.errors.some(e => e.message.includes("Duplicate"))).to.be.true;
+  });
+
+  it("detects propPermutation out-of-range values", () => {
+    const jif = makeJIF({
+      props: [{}, {}],
+      repetition: { propPermutation: [0, 5] },
+    });
+    const result = validateJIF(jif);
+    expect(result.valid).to.be.false;
+    expect(result.errors.some(e => e.path.includes("propPermutation"))).to.be.true;
+  });
+
+  it("accepts valid propPermutation [0]", () => {
+    const jif = makeJIF({
+      repetition: { propPermutation: [0] },
     });
     const result = validateJIF(jif);
     expect(result.valid).to.be.true;

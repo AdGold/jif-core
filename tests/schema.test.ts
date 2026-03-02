@@ -40,9 +40,17 @@ describe("JIFSchema", () => {
       throws: [
         { time: 0, duration: 3, from: 0, to: 1, prop: 0 },
       ],
-      repetition: { period: 3, limbPermutation: [1, 0] },
+      repetition: { period: 3, limbPermutation: [1, 0], propPermutation: [0] },
     };
     const result = JIFSchema.safeParse(full);
+    expect(result.success).to.be.true;
+  });
+
+  it("accepts 2-coord position (x, z only)", () => {
+    const result = JIFSchema.safeParse({
+      jugglers: [{ position: [1.5, 0] }],
+      limbs: [], props: [], throws: [],
+    });
     expect(result.success).to.be.true;
   });
 

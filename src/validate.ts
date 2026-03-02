@@ -79,6 +79,34 @@ export function validateJIF(jif: JIF): ValidationResult {
     }
   }
 
+  // 2b. propPermutation structural checks
+  const propPerm = jif.repetition?.propPermutation;
+  if (propPerm !== undefined) {
+    if (propPerm.length !== numProps) {
+      errors.push({
+        path: "repetition.propPermutation",
+        message: `Length ${propPerm.length} does not match props length ${numProps}`,
+      });
+    } else {
+      const seen = new Set<number>();
+      for (let i = 0; i < propPerm.length; i++) {
+        if (propPerm[i] >= numProps) {
+          errors.push({
+            path: `repetition.propPermutation[${i}]`,
+            message: `Value ${propPerm[i]} out of range (${numProps} props)`,
+          });
+        } else if (seen.has(propPerm[i])) {
+          errors.push({
+            path: `repetition.propPermutation[${i}]`,
+            message: `Duplicate value ${propPerm[i]} (not a valid permutation)`,
+          });
+        } else {
+          seen.add(propPerm[i]);
+        }
+      }
+    }
+  }
+
   // 3. Per-prop path checks (only when throw.prop fields are set)
   const allHaveProp = jif.throws.length > 0 && jif.throws.every(t => t.prop !== undefined);
   if (allHaveProp) {

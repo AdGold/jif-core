@@ -9,8 +9,8 @@ export const JIFLimbSchema = z.object({
 
 export const JIFJugglerSchema = z.object({
   name:     z.string().optional(),
-  position: z.array(z.number()).length(3).optional(),  // [x, y, z]
-  lookAt:   z.array(z.number()).length(3).optional(),
+  position: z.array(z.number()).min(2).optional(),  // [x, z] or [x, y, z]; y is height
+  lookAt:   z.array(z.number()).min(2).optional(),
 });
 
 export const JIFPropSchema = z.object({
@@ -30,6 +30,7 @@ export const JIFThrowSchema = z.object({
 export const JIFRepetitionSchema = z.object({
   period:          z.number().positive().optional(),
   limbPermutation: z.array(z.number().int().nonnegative()).optional(),
+  propPermutation: z.array(z.number().int().nonnegative()).optional(),
 }).optional();
 
 export const JIFMetaSchema = z.object({
@@ -50,19 +51,27 @@ export const JIFSchema = z.object({
   repetition:        JIFRepetitionSchema,
 });
 
+const FilledJIFJugglerSchema = JIFJugglerSchema.extend({
+  name:     z.string(),
+  position: z.array(z.number()).length(3),
+  lookAt:   z.array(z.number()).length(3),
+});
+
+const FilledJIFPropSchema = JIFPropSchema.extend({
+  color: z.string(),
+  type:  z.string(),
+});
+
 // FilledJIF: tighter type returned by fillJIF (no optionals on key fields)
 export const FilledJIFSchema = JIFSchema.extend({
   timeStretchFactor: z.number().positive(),
   repetition: z.object({
     period:          z.number().positive(),
     limbPermutation: z.array(z.number().int().nonnegative()),
+    propPermutation: z.array(z.number().int().nonnegative()),
   }),
-  props:    z.array(JIFPropSchema.extend({ color: z.string(), type: z.string() })),
-  jugglers: z.array(JIFJugglerSchema.extend({
-    name:     z.string(),
-    position: z.array(z.number()).length(3),
-    lookAt:   z.array(z.number()).length(3),
-  })),
+  props:    z.array(FilledJIFPropSchema),
+  jugglers: z.array(FilledJIFJugglerSchema),
 });
 
 // Inferred TS types
